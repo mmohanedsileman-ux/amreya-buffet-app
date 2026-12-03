@@ -216,6 +216,20 @@ export default function App() {
 
   const [isCustomerSettleOpen, setIsCustomerSettleOpen] = useState(false);
 
+  // Selected target customer when Admin clicks "طلب جديد لهذا العميل" from DebtsDashboard
+  const [adminOrderCustomer, setAdminOrderCustomer] = useState<Customer | null>(null);
+
+  const resolvedAdminOrderCustomer = useMemo<Customer | null>(() => {
+    if (!isAdminMode || !adminOrderCustomer) return null;
+    return (
+      customers.find(
+        c =>
+          c.id === adminOrderCustomer.id ||
+          (adminOrderCustomer.code && c.code === adminOrderCustomer.code)
+      ) || adminOrderCustomer
+    );
+  }, [isAdminMode, adminOrderCustomer, customers]);
+
   // Synchronize admin mode across page reloads
   useEffect(() => {
     try {
@@ -225,6 +239,7 @@ export default function App() {
       } else {
         localStorage.removeItem('cafe_is_admin_mode');
         sessionStorage.removeItem('cafe_is_admin_mode');
+        setAdminOrderCustomer(null);
       }
     } catch {}
   }, [isAdminMode]);
@@ -1380,6 +1395,11 @@ export default function App() {
       .catch(() => {
         setOrderSyncStatus(prev => ({ ...prev, [orderId]: 'failed' }));
       });
+
+    // Clear one-time admin selected customer after completing order so next walk-in order isn't accidentally billed to them
+    if (isAdminMode && adminOrderCustomer) {
+      setAdminOrderCustomer(null);
+    }
   };
 
   // Payment Settlement handling with background synchronization
@@ -1549,6 +1569,7 @@ export default function App() {
     setActiveCustomerId(null);
     setActiveCustomerCode(null);
     setPersistedCustomerObj(null);
+    setAdminOrderCustomer(null);
     setIsAdminMode(false);
     setCart([]);
     setIsCartOpen(false);
@@ -1846,6 +1867,45 @@ export default function App() {
 
           {/* Main Content Area */}
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+            {isAdminMode && resolvedAdminOrderCustomer && activeTab === 'menu' && (
+              <div className="mb-4 bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-3.5 sm:p-4 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div className="text-right">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] bg-emerald-700 text-white font-black px-2 py-0.5 rounded-lg">
+                      وضع طلب باسم العميل
+                    </span>
+                    <span className="text-sm font-black text-emerald-950">
+                      {resolvedAdminOrderCustomer.name}
+                    </span>
+                    {resolvedAdminOrderCustomer.code && (
+                      <span className="text-xs font-bold text-emerald-800 bg-white px-2 py-0.5 rounded-lg border border-emerald-200">
+                        كود: {resolvedAdminOrderCustomer.code}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-emerald-900 mt-1 font-medium">
+                    اختر الأصناف من المنيو وسيسجل الطلب في الشيت باسم هذا العميل مباشرة (سواء نقدي أو على الحساب).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('debts')}
+                    className="px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    تغيير العميل
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminOrderCustomer(null)}
+                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    إلغاء التحديد
+                  </button>
+                </div>
+              </div>
+            )}
+
             {activeTab === 'menu' && (
               <CafeMenu
                 items={menuItems}
@@ -1881,8 +1941,14 @@ export default function App() {
                   onOpenAddCustomer={() => setIsAddCustomerModalOpen(true)}
                   onOpenCustomerStatement={(customer) => setStatementCustomer(customer)}
                   onSelectCustomerForOrder={(customer) => {
+                    setAdminOrderCustomer(customer);
                     setActiveTab('menu');
-                    setIsCartOpen(true);
+                    if (cart.length > 0) {
+                      setIsCartOpen(true);
+                    }
+                    try {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    } catch {}
                   }}
                   onSyncAllCustomersToSheet={handleSyncAllCustomersAndEmployeesToSheet}
                   onSyncEmployeesFromSheet={handleSyncEmployeesFromSheet}
@@ -1949,7 +2015,11 @@ export default function App() {
                 <ShoppingCart className="w-4 h-4" />
               </div>
               <div className="text-right">
-                <div className="text-xs text-[#a89e92]">الطلب الحالي جاهز</div>
+                <div className="text-xs text-[#a89e92]">
+                  {isAdminMode && resolvedAdminOrderCustomer
+                    ? `باسم: ${resolvedAdminOrderCustomer.name}`
+                    : 'الطلب الحالي جاهز'}
+                </div>
                 <div className="text-sm font-black">{totalCartCount} أصناف محددة</div>
               </div>
             </div>
@@ -1978,6 +2048,8 @@ export default function App() {
         onCheckoutComplete={handleCheckoutComplete}
         onOpenAddCustomer={() => setIsAddCustomerModalOpen(true)}
         activeCustomer={activeCustomer}
+        adminOrderCustomer={resolvedAdminOrderCustomer}
+        onClearAdminOrderCustomer={() => setAdminOrderCustomer(null)}
         isAdminMode={isAdminMode}
       />
 

@@ -31,6 +31,8 @@ interface CartDrawerProps {
   onCheckoutComplete: (order: Order) => void;
   onOpenAddCustomer: () => void;
   activeCustomer?: Customer | null;
+  adminOrderCustomer?: Customer | null;
+  onClearAdminOrderCustomer?: () => void;
   isAdminMode?: boolean;
 }
 
@@ -54,6 +56,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onCheckoutComplete,
   onOpenAddCustomer,
   activeCustomer,
+  adminOrderCustomer,
+  onClearAdminOrderCustomer,
   isAdminMode = false,
 }) => {
   // Resolve effective active customer with multi-layer fallback so an employee session is NEVER lost
@@ -117,25 +121,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
   }, [isOpen]);
 
-  // Sync selected customer if activeCustomer changes
+  // Sync selected customer if adminOrderCustomer or activeCustomer changes
   useEffect(() => {
-    if (activeCustomer && !isGuestOrExternalCustomer(activeCustomer)) {
+    if (isAdminMode && adminOrderCustomer) {
+      setSelectedCustomerId(adminOrderCustomer.id);
+    } else if (activeCustomer && !isGuestOrExternalCustomer(activeCustomer)) {
       setSelectedCustomerId(activeCustomer.id);
     }
-  }, [activeCustomer]);
+  }, [isAdminMode, adminOrderCustomer, activeCustomer]);
 
   // Selected customer for debt order:
   // If not admin, STRICTLY lock to the active logged-in employee (never reveal or charge anyone else)
   const selectedDebtCustomer = (!isAdminMode && effectiveActiveCustomer && !isGuestOrExternalCustomer(effectiveActiveCustomer))
     ? effectiveActiveCustomer
-    : (customers.find(c => c.id === selectedCustomerId) || eligibleDebtCustomers[0]);
+    : (customers.find(c => c.id === selectedCustomerId) || (isAdminMode ? adminOrderCustomer : null) || eligibleDebtCustomers[0]);
   const selectedCustomer = selectedDebtCustomer;
 
   // Detect if current order is explicitly for Hospitality account:
   // ONLY if the active user account explicitly has code 1000, OR in Admin Mode if the admin explicitly chose the hospitality account
   const isHospitalityAccount = Boolean(
     (!isAdminMode && activeCustomer && (activeCustomer.code === '1000' || activeCustomer.category === 'ضيوف وإدارة')) ||
-    (isAdminMode && selectedCustomer && (selectedCustomer.code === '1000' || selectedCustomer.category === 'ضيوف وإدارة'))
+    (isAdminMode && adminOrderCustomer && (adminOrderCustomer.code === '1000' || adminOrderCustomer.category === 'ضيوف وإدارة')) ||
+    (isAdminMode && !adminOrderCustomer && paymentMethod === 'debt_account' && selectedCustomer && (selectedCustomer.code === '1000' || selectedCustomer.category === 'ضيوف وإدارة'))
   );
 
   const subtotal = cart.reduce((sum, item) => sum + item.itemTotal, 0);
@@ -182,12 +189,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     let customerForOrder: Customer | undefined = undefined;
 
     if (isHospitalityAccount) {
-      customerForOrder = activeCustomer || selectedCustomer || customers.find(c => c.code === '1000');
+      customerForOrder = (isAdminMode ? (adminOrderCustomer || selectedCustomer) : activeCustomer) || customers.find(c => c.code === '1000');
+    } else if (isAdminMode) {
+      // Admin Mode: if admin chose a customer via "طلب جديد لهذا العميل", ALWAYS assign that exact customer (Cash OR Debt!)
+      if (paymentMethod === 'debt_account') {
+        customerForOrder = selectedDebtCustomer || adminOrderCustomer || undefined;
+      } else if (adminOrderCustomer) {
+        customerForOrder = adminOrderCustomer;
+      } else {
+        // Walk-in cash order from Cashier without a selected customer
+        customerForOrder = undefined;
+      }
     } else if (isRegisteredEmployee && effectiveActiveCustomer) {
       // 100% Guaranteed: Registered employee ALWAYS gets their own account
       customerForOrder = effectiveActiveCustomer;
-    } else if (isAdminMode && paymentMethod === 'debt_account') {
-      customerForOrder = selectedDebtCustomer;
     } else {
       // Cash payment when no employee is logged in: external cash customer
       customerForOrder = undefined;
@@ -207,16 +222,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     // Eliminates collisions with 1,000+ historical rows in Google Sheets Column A!
     const uniqueOrderNum = Number(`${String(Date.now()).slice(-6)}${Math.floor(10 + Math.random() * 90)}`);
     const finalCustomerId = isHospitalityAccount
-      ? (activeCustomer?.id || selectedCustomer?.id || 'CUST-1000')
-      : (isRegisteredEmployee && effectiveActiveCustomer)
-        ? effectiveActiveCustomer.id
-        : (customerForOrder ? customerForOrder.id : 'CUST-EXTERNAL');
+      ? (customerForOrder?.id || 'CUST-1000')
+      : (customerForOrder ? customerForOrder.id : 'CUST-EXTERNAL');
 
     const finalCustomerName = isHospitalityAccount
       ? 'ضيوف - 1000'
-      : (isRegisteredEmployee && effectiveActiveCustomer)
-        ? effectiveActiveCustomer.name
-        : (customerForOrder ? customerForOrder.name : 'عميل نقدي خارجي');
+      : (customerForOrder ? customerForOrder.name : 'عميل نقدي خارجي');
 
     const finalNotes = isHospitalityAccount
       ? (cashierNotes.trim() ? cashierNotes.trim() : 'طلب ضيافة معتمد')
@@ -277,7 +288,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <div>
                 <h3 className="text-base font-black text-[#26201b]">فاتورة الطلب الحالية</h3>
                 <p className="text-xs text-[#8c8072]">
-                  {cart.length > 0 ? `${cart.length} أصناف في السلة` : 'السلة فارغة'}
+                  {isAdminMode && adminOrderCustomer
+                    ? `باسم العميل: ${adminOrderCustomer.name}`
+                    : (cart.length > 0 ? `${cart.length} أصناف في السلة` : 'السلة فارغة')}
                 </p>
               </div>
             </div>
@@ -414,6 +427,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Selected Admin Target Customer Banner (visible for both Cash & Debt) */}
+              {isAdminMode && adminOrderCustomer && !isHospitalityAccount && (
+                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0 text-right">
+                    <div className="text-[10px] font-bold text-emerald-700">سيُرسل الطلب في الشيت باسم العميل:</div>
+                    <div className="text-xs font-black text-emerald-950 truncate">
+                      {adminOrderCustomer.name}
+                      {adminOrderCustomer.code ? ` (كود: ${adminOrderCustomer.code})` : ''}
+                    </div>
+                  </div>
+                  {onClearAdminOrderCustomer && (
+                    <button
+                      type="button"
+                      onClick={onClearAdminOrderCustomer}
+                      className="text-[11px] font-bold text-rose-700 hover:text-rose-900 bg-white border border-rose-200 px-2 py-1 rounded-lg shrink-0 cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Payment Method Selector */}
               {isHospitalityAccount ? (
