@@ -1550,11 +1550,15 @@ export default function App() {
     setActiveCustomerCode(null);
     setPersistedCustomerObj(null);
     setIsAdminMode(false);
+    setCart([]);
+    setIsCartOpen(false);
+    setActiveTab('menu');
     try {
       localStorage.removeItem('cafe_active_customer_id');
       localStorage.removeItem('cafe_active_customer_code');
       localStorage.removeItem('cafe_active_customer_obj');
       localStorage.removeItem('cafe_is_admin_mode');
+      localStorage.removeItem('cafe_active_tab');
       sessionStorage.removeItem('cafe_active_customer_id');
       sessionStorage.removeItem('cafe_active_customer_code');
       sessionStorage.removeItem('cafe_active_customer_obj');

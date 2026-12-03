@@ -15,7 +15,8 @@ import {
   PartyPopper,
   Receipt,
   AlertCircle,
-  Ban
+  Ban,
+  LogOut
 } from 'lucide-react';
 import { MenuItem, ProductCategory } from '../types';
 import { formatCurrency } from '../utils/formatters';
@@ -179,10 +180,11 @@ export const CafeMenu: React.FC<CafeMenuProps> = ({
               <button
                 type="button"
                 onClick={onSwitchCustomer}
-                className="px-3 py-1.5 bg-[#f5f1eb] hover:bg-[#eae3d8] text-[#5c5043] hover:text-[#26201b] rounded-xl text-xs font-bold transition-all border border-[#ded5c8] flex items-center gap-1 cursor-pointer"
-                title="تسجيل الخروج والعودة لشاشة الترحيب الرئيسية"
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white rounded-xl text-xs font-bold transition-all border border-rose-200 hover:border-rose-600 flex items-center gap-1.5 cursor-pointer"
+                title="تسجيل الخروج والعودة لشاشة الدخول الرئيسية"
               >
-                <span>🚪 خروج / تبديل الحساب</span>
+                <LogOut className="w-3.5 h-3.5" />
+                <span>تسجيل الخروج</span>
               </button>
             )}
 

@@ -176,6 +176,24 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
+          {/* Direct Always-Visible Logout Button (works on mobile & desktop, for Employee, Guest, and Admin) */}
+          {(activeCustomer || isAdminMode) && (
+            <button
+              id="header-logout-btn"
+              type="button"
+              onClick={() => {
+                onSwitchCustomer();
+                setIsMenuOpen(false);
+              }}
+              className="h-8.5 px-2.5 bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/35 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+              title="تسجيل الخروج والعودة لشاشة الدخول"
+              aria-label="تسجيل الخروج"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">خروج</span>
+            </button>
+          )}
+
           {/* Simple Dropdown Menu */}
           <div className="relative" ref={menuRef}>
             <button
@@ -301,7 +319,7 @@ export const Header: React.FC<HeaderProps> = ({
                 )}
 
                 {/* Exit / Switch Account */}
-                {activeCustomer && (
+                {(activeCustomer || isAdminMode) && (
                   <button
                     onClick={() => {
                       onSwitchCustomer();
@@ -310,7 +328,7 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-full text-right px-3.5 py-2 flex items-center gap-2.5 text-rose-300 hover:bg-[#322c26] transition-colors cursor-pointer font-bold"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>🚪 تسجيل الخروج / تبديل الحساب</span>
+                    <span>تسجيل الخروج / تبديل الحساب</span>
                   </button>
                 )}
               </div>
