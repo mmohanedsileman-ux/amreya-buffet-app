@@ -112,23 +112,27 @@ export function normalizeArabicName(name?: string | null): string {
 }
 
 /**
- * Extracts clean numerical employee code (e.g. "12168" from "محمد عباس صبري عبداللطيف - 12168" or "1911" or "1009")
+ * Extracts clean numerical employee code (e.g. "12168" from "محمد عباس صبري عبداللطيف - 12168" or "1100" or "0099")
+ * CRITICAL: NEVER extracts digits from sequential sheet row IDs like "CUST-1100" or "CUST-1007"
+ * (because Row 100 "CUST-1100" belongs to employee 0099 while badge code "1100" belongs to another employee!).
  */
 export function extractEmployeeDigits(val?: string | null): string | null {
   if (!val) return null;
-  const matchSuffix = String(val).match(/[-–—]\s*(\d{2,6})\s*$/);
+  const trimmed = String(val).trim();
+  if (!trimmed || /^CUST[-_\s]/i.test(trimmed)) return null;
+  const matchSuffix = trimmed.match(/[-–—]\s*(\d{2,6})\s*$/);
   if (matchSuffix) return matchSuffix[1];
-  const match = String(val).match(/\b\d{3,6}\b/);
+  const match = trimmed.match(/\b\d{2,6}\b/);
   return match ? match[0] : null;
 }
 
 /**
- * Resolves the authoritative employee badge code for a customer
+ * Resolves the authoritative employee badge code for a customer (NEVER from sequential CUST-xxxx row IDs)
  */
 export function getCustomerBadgeCode(c?: Customer | null): string | null {
   if (!c) return null;
   const strCode = String(c.code ?? '').trim();
-  if (strCode && strCode !== 'GUEST' && !strCode.startsWith('CUST-')) {
+  if (strCode && strCode !== 'GUEST' && !/^CUST[-_\s]/i.test(strCode)) {
     const d = strCode.replace(/\D/g, '');
     if (d.length >= 1) return d;
   }
@@ -140,6 +144,65 @@ export function getCustomerBadgeCode(c?: Customer | null): string | null {
     if (matchAny) return matchAny[0];
   }
   return null;
+}
+
+/**
+ * Finds a registered employee strictly by their badge code with prioritized passes:
+ * Pass 1: Exact match on authoritative badge code (Column J / c.code)
+ * Pass 2: Exact match on numeric suffix at end of name ("الاسم - 1100")
+ * Pass 3: Leading-zero normalized badge code match (e.g. "99" <-> "0099") ONLY if exact match did not exist
+ * NEVER matches against sequential row IDs (c.id like CUST-1100) and NEVER uses partial substring matching.
+ */
+export function findCustomerByBadgeCode(
+  customers: Customer[],
+  rawCodeInput?: string | null
+): Customer | null {
+  if (!customers || customers.length === 0 || !rawCodeInput) return null;
+  const trimmed = String(rawCodeInput).trim();
+  if (!trimmed || /^CUST[-_\s]/i.test(trimmed)) return null;
+
+  const inputDigits = trimmed.replace(/\D/g, '');
+  if (!inputDigits) return null;
+
+  const isEligible = (c: Customer) => {
+    if (!c) return false;
+    if (
+      c.category === 'عميل خارجي' ||
+      c.code === 'GUEST' ||
+      String(c.name || '').includes('عميل خارجي') ||
+      String(c.name || '').includes('زائر خارجي')
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  // Pass 1: Exact match on authoritative badge code
+  const exactBadge = customers.find(c => {
+    if (!isEligible(c)) return false;
+    const badge = getCustomerBadgeCode(c);
+    return Boolean(badge && badge === inputDigits);
+  });
+  if (exactBadge) return exactBadge;
+
+  // Pass 2: Exact match on numeric suffix at end of name ("الاسم - 1100")
+  const exactNameSuffix = customers.find(c => {
+    if (!isEligible(c) || !c.name) return false;
+    const m = String(c.name).trim().match(/[-–—]\s*(\d{1,6})\s*$/);
+    return Boolean(m && m[1] === inputDigits);
+  });
+  if (exactNameSuffix) return exactNameSuffix;
+
+  // Pass 3: Leading-zero normalized badge match (e.g. "99" matches "0099")
+  const strippedInput = inputDigits.replace(/^0+/, '') || '0';
+  const normalizedMatch = customers.find(c => {
+    if (!isEligible(c)) return false;
+    const badge = getCustomerBadgeCode(c);
+    if (!badge) return false;
+    const strippedBadge = badge.replace(/^0+/, '') || '0';
+    return strippedBadge === strippedInput;
+  });
+  return normalizedMatch || null;
 }
 
 /**
@@ -213,10 +276,10 @@ export function deduplicateCustomers(customers: Customer[]): Customer[] {
     if (digitsInCode) seenCodes.add(digitsInCode);
     if (normName && normName.length >= 6) seenFullNames.add(normName);
 
-    // Ensure unique ID for every customer
+    // Ensure unique ID for every customer — NEVER synthesize CUST-${digitsInCode} because it collides with sequential sheet row IDs (CUST-1100 vs badge 1100)!
     let uniqueId = c.id;
     if (!uniqueId || assignedIds.has(uniqueId)) {
-      uniqueId = digitsInCode ? `CUST-${digitsInCode}` : `CUST-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      uniqueId = digitsInCode ? `EMP-${digitsInCode}-${result.length + 1}` : `EMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     }
     assignedIds.add(uniqueId);
 
@@ -235,17 +298,17 @@ export function mergeCustomersFromSheet(localCustomers: Customer[], sheetCustome
   if (!sheetCustomers || sheetCustomers.length === 0) return localCustomers;
 
   const sheetByDigits = new Map<string, Customer>();
-  const sheetById = new Map<string, Customer>();
+  const sheetIdsSet = new Set<string>();
 
   for (const sc of sheetCustomers) {
-    const scDigits = extractEmployeeDigits(sc.code) || extractEmployeeDigits(sc.name);
+    const scDigits = getCustomerBadgeCode(sc) || extractEmployeeDigits(sc.code) || extractEmployeeDigits(sc.name);
     if (scDigits) sheetByDigits.set(scDigits, sc);
-    if (sc.id) sheetById.set(sc.id, sc);
+    if (sc.id) sheetIdsSet.add(sc.id);
   }
 
   // Update existing local customers with authoritative sheet data
   const updatedLocal = localCustomers.map(lc => {
-    const lcDigits = extractEmployeeDigits(lc.code) || extractEmployeeDigits(lc.name);
+    const lcDigits = getCustomerBadgeCode(lc) || extractEmployeeDigits(lc.code) || extractEmployeeDigits(lc.name);
     // STRICT: Only match by unique employee numerical badge code! NEVER by generic internal ID!
     const match = lcDigits ? sheetByDigits.get(lcDigits) : null;
     if (match) {
@@ -262,21 +325,36 @@ export function mergeCustomersFromSheet(localCustomers: Customer[], sheetCustome
         status: (match.remainingDebt !== undefined ? (match.remainingDebt > 0 ? 'مدين' : 'مسدد بالكامل') : lc.status),
       };
     }
+    // If a stale local-only record holds a CUST-xxxx ID that actually belongs to a DIFFERENT employee in the sheet,
+    // move the stale record to a non-colliding EMP- ID so the sheet record is never dropped or hijacked!
+    if (lc.id && sheetIdsSet.has(lc.id) && lcDigits) {
+      return {
+        ...lc,
+        id: `EMP-LOCAL-${lcDigits}`,
+      };
+    }
     return lc;
   });
 
-  // Append any sheet customers not yet in local list
-  const seenIds = new Set(updatedLocal.map(c => c.id));
+  // Append any sheet customers not yet in local list (deduplicate by badge code, NEVER drop a different employee because of a stale local ID!)
   const seenDigits = new Set(
-    updatedLocal.map(c => extractEmployeeDigits(c.code) || extractEmployeeDigits(c.name)).filter(Boolean) as string[]
+    updatedLocal.map(c => getCustomerBadgeCode(c) || extractEmployeeDigits(c.code) || extractEmployeeDigits(c.name)).filter(Boolean) as string[]
+  );
+  const seenNames = new Set(
+    updatedLocal.map(c => normalizeArabicName(extractCleanEmployeeName(c.name))).filter(n => n.length >= 6)
   );
 
   for (const sc of sheetCustomers) {
-    const scDigits = extractEmployeeDigits(sc.code) || extractEmployeeDigits(sc.name);
-    if (!seenIds.has(sc.id) && (!scDigits || !seenDigits.has(scDigits))) {
+    const scDigits = getCustomerBadgeCode(sc) || extractEmployeeDigits(sc.code) || extractEmployeeDigits(sc.name);
+    const scNormName = normalizeArabicName(extractCleanEmployeeName(sc.name));
+    const alreadyPresent = scDigits
+      ? seenDigits.has(scDigits)
+      : (scNormName.length >= 6 && seenNames.has(scNormName));
+
+    if (!alreadyPresent) {
       updatedLocal.push(sc);
-      seenIds.add(sc.id);
       if (scDigits) seenDigits.add(scDigits);
+      if (scNormName.length >= 6) seenNames.add(scNormName);
     }
   }
 
@@ -440,20 +518,17 @@ export function formatOrderToSheetRow(order: Order, customer?: Customer | null):
     ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
     : formatDateTime(order.createdAt);
 
-  // 1. Resolve authoritative customer object
+  // 1. Resolve authoritative customer object (extract digits from customerName FIRST — NEVER from CUST-xxxx row ID!)
   let resolvedCust = customer || null;
-  const digitsFromOrder = extractEmployeeDigits(order.customerId) || extractEmployeeDigits(order.customerName);
+  const digitsFromOrder = extractEmployeeDigits(order.customerName);
   
   if (!resolvedCust || resolvedCust.category !== 'موظف') {
-    // Check initial registered employees list
-    if (order.customerId) {
-      resolvedCust = INITIAL_CUSTOMERS.find(c => c.id === order.customerId || c.code === order.customerId) || resolvedCust;
+    // Check badge code match first (authoritative), then exact ID match only if no badge conflict
+    if (digitsFromOrder) {
+      resolvedCust = findCustomerByBadgeCode(INITIAL_CUSTOMERS, digitsFromOrder) || resolvedCust;
     }
-    if (!resolvedCust && digitsFromOrder) {
-      resolvedCust = INITIAL_CUSTOMERS.find(c => {
-        const cDigits = extractEmployeeDigits(c.code) || extractEmployeeDigits(c.name);
-        return cDigits === digitsFromOrder;
-      }) || resolvedCust;
+    if (!resolvedCust && order.customerId) {
+      resolvedCust = INITIAL_CUSTOMERS.find(c => c.id === order.customerId) || resolvedCust;
     }
     // Check localStorage cached customers
     if (!resolvedCust && typeof window !== 'undefined') {
@@ -462,11 +537,12 @@ export function formatOrderToSheetRow(order: Order, customer?: Customer | null):
         if (raw) {
           const cached = JSON.parse(raw);
           if (Array.isArray(cached)) {
-            resolvedCust = cached.find((c: Customer) => {
-              if (order.customerId && (c.id === order.customerId || c.code === order.customerId)) return true;
-              const cDigits = extractEmployeeDigits(c.code) || extractEmployeeDigits(c.name);
-              return digitsFromOrder && cDigits === digitsFromOrder;
-            }) || resolvedCust;
+            if (digitsFromOrder) {
+              resolvedCust = findCustomerByBadgeCode(cached, digitsFromOrder) || resolvedCust;
+            }
+            if (!resolvedCust && order.customerId) {
+              resolvedCust = cached.find((c: Customer) => c.id === order.customerId) || resolvedCust;
+            }
           }
         }
       } catch {}

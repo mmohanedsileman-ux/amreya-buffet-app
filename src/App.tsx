@@ -61,6 +61,8 @@ import {
   fetchDebtSyncFromWebhook,
   extractCleanEmployeeName,
   extractEmployeeDigits,
+  getCustomerBadgeCode,
+  findCustomerByBadgeCode,
   normalizeArabicName,
   getStoredWebhookUrl,
   MENU_SHEET_NAME,
@@ -244,59 +246,76 @@ export default function App() {
     } catch {}
   }, [isAdminMode]);
 
-  // Computed Active Customer (matched strictly by employee code, exact ID, or persistent session cache)
+  // Computed Active Customer (strictly prioritizes authoritative employee badge code over sequential CUST-xxxx row IDs!)
   const activeCustomer = useMemo<Customer | null>(() => {
     if (!activeCustomerId && !activeCustomerCode && !persistedCustomerObj) return null;
 
     const strActiveId = String(activeCustomerId || '').trim();
     const strActiveCode = String(activeCustomerCode || '').trim();
-    const targetDigits = (strActiveCode ? extractEmployeeDigits(strActiveCode) : null) || 
-                         (strActiveId ? extractEmployeeDigits(strActiveId) : null) ||
-                         (persistedCustomerObj ? (extractEmployeeDigits(persistedCustomerObj.code) || extractEmployeeDigits(persistedCustomerObj.name)) : null);
 
-    const matcher = (c: Customer) => {
-      if (!c) return false;
-      const strCId = String(c.id ?? '').trim();
-      const strCCode = String(c.code ?? '').trim();
-      const cDigits = extractEmployeeDigits(strCCode) || extractEmployeeDigits(c.name);
+    // 0. Guest session
+    if (
+      strActiveCode === 'GUEST' ||
+      strActiveId === 'GUEST' ||
+      strActiveId.startsWith('CUST-GUEST') ||
+      persistedCustomerObj?.code === 'GUEST'
+    ) {
+      const guestMatch =
+        customers.find(c => c.id === strActiveId || c.code === 'GUEST') ||
+        persistedCustomerObj;
+      if (guestMatch) return guestMatch;
+    }
 
-      // 1. Direct ID match
-      if (strActiveId && strCId && strCId === strActiveId) return true;
+    // 1. Resolve authoritative employee badge code (NEVER extracted from sequential CUST-xxxx row IDs!)
+    const targetBadgeCode =
+      (strActiveCode && strActiveCode !== 'GUEST' && !/^CUST[-_\s]/i.test(strActiveCode)
+        ? strActiveCode.replace(/\D/g, '')
+        : '') ||
+      (persistedCustomerObj ? (getCustomerBadgeCode(persistedCustomerObj) || '') : '');
 
-      // 2. Direct Code match
-      if (strActiveCode && strCCode && strCCode === strActiveCode) return true;
-      if (strActiveId && strCCode && (strCCode === strActiveId || ("CUST-" + strCCode) === strActiveId)) return true;
+    // Pass 1: Strict employee badge code match across live customers, then INITIAL_CUSTOMERS
+    // Guarantees code "1100" ALWAYS opens "بالوظه باشا - 1100" (CUST-1047) and NEVER "كمونه - 0099" (CUST-1100)!
+    if (targetBadgeCode) {
+      const foundByBadgeState = findCustomerByBadgeCode(customers, targetBadgeCode);
+      if (foundByBadgeState) return foundByBadgeState;
 
-      // 3. Guest match
-      if ((strActiveId.startsWith('CUST-GUEST') || strActiveId === 'GUEST') && (c.id === strActiveId || c.code === 'GUEST')) {
-        return true;
+      const foundByBadgeInitial = findCustomerByBadgeCode(INITIAL_CUSTOMERS, targetBadgeCode);
+      if (foundByBadgeInitial) return foundByBadgeInitial;
+    }
+
+    // Pass 2: Exact normalized Arabic name match (when badge code wasn't found)
+    if (persistedCustomerObj?.name) {
+      const normPersisted = normalizeArabicName(extractCleanEmployeeName(persistedCustomerObj.name));
+      if (normPersisted && normPersisted.length >= 6) {
+        const byName = (list: Customer[]) =>
+          list.find(c => {
+            if (!c?.name) return false;
+            const normC = normalizeArabicName(extractCleanEmployeeName(c.name));
+            return normC === normPersisted;
+          });
+        const foundByName = byName(customers) || byName(INITIAL_CUSTOMERS);
+        if (foundByName) return foundByName;
       }
+    }
 
-      // 4. Match by employee badge digits (e.g. 13827, 13088, 11803)
-      if (targetDigits && cDigits && targetDigits !== '1000' && cDigits !== '1000') {
-        if (cDigits === targetDigits) return true;
-        const strippedC = cDigits.replace(/^0+/, '') || '0';
-        const strippedTarget = targetDigits.replace(/^0+/, '') || '0';
-        if (strippedC === strippedTarget) return true;
-      }
-
-      // 5. Match by exact normalized Arabic name (fail-safe for customer records)
-      if (persistedCustomerObj?.name && c.name) {
-        const normC = normalizeArabicName(extractCleanEmployeeName(c.name));
-        const normPersisted = normalizeArabicName(extractCleanEmployeeName(persistedCustomerObj.name));
-        if (normC && normPersisted && normC.length >= 6 && normC === normPersisted) {
+    // Pass 3: Exact internal ID match ONLY when it does NOT contradict targetBadgeCode
+    if (strActiveId) {
+      const byIdSafe = (list: Customer[]) =>
+        list.find(c => {
+          if (!c || String(c.id || '').trim() !== strActiveId) return false;
+          if (targetBadgeCode) {
+            const cBadge = getCustomerBadgeCode(c);
+            if (cBadge && cBadge !== targetBadgeCode) {
+              const strippedC = cBadge.replace(/^0+/, '') || '0';
+              const strippedT = targetBadgeCode.replace(/^0+/, '') || '0';
+              if (strippedC !== strippedT) return false;
+            }
+          }
           return true;
-        }
-      }
-
-      return false;
-    };
-
-    const foundInState = customers.find(matcher);
-    if (foundInState) return foundInState;
-
-    const foundInInitial = INITIAL_CUSTOMERS.find(matcher);
-    if (foundInInitial) return foundInInitial;
+        });
+      const foundById = byIdSafe(customers) || byIdSafe(INITIAL_CUSTOMERS);
+      if (foundById) return foundById;
+    }
 
     // Fallback: If customers array hasn't finished merging or employee was verified, return the persisted snapshot!
     if (persistedCustomerObj) {
@@ -971,13 +990,7 @@ export default function App() {
           return merged;
         });
 
-        const found = webhookRes.customers.find((c: Customer) => {
-          const codeDigits = (c.code || '').replace(/\D/g, '');
-          if (c.code?.toLowerCase() === cleanCode.toLowerCase()) return true;
-          if (inputDigits && codeDigits && codeDigits === inputDigits) return true;
-          if (c.name.includes(cleanCode) || (inputDigits && c.name.includes(inputDigits))) return true;
-          return false;
-        });
+        const found = findCustomerByBadgeCode(webhookRes.customers, inputDigits || cleanCode);
         if (found) return found;
       }
     } catch (e) {
@@ -996,14 +1009,7 @@ export default function App() {
             return merged;
           });
 
-          const found = res.customers.find(c => {
-            const codeDigits = (c.code || '').replace(/\D/g, '');
-            if (c.code?.toLowerCase() === cleanCode.toLowerCase()) return true;
-            if (inputDigits && codeDigits && codeDigits === inputDigits) return true;
-            if (c.name.includes(cleanCode) || (inputDigits && c.name.includes(inputDigits))) return true;
-            return false;
-          });
-
+          const found = findCustomerByBadgeCode(res.customers, inputDigits || cleanCode);
           return found || null;
         }
       } catch (err) {
@@ -1375,16 +1381,15 @@ export default function App() {
     sounds.playOrderSuccess();
 
     // 4. Send the new order DIRECTLY and IMMEDIATELY to Google Sheets
-    let cust = newOrder.customerId ? (customers.find(c => c.id === newOrder.customerId) || INITIAL_CUSTOMERS.find(c => c.id === newOrder.customerId)) : null;
+    const oDigits = extractEmployeeDigits(newOrder.customerName);
+    let cust: Customer | null = oDigits
+      ? (findCustomerByBadgeCode(customers, oDigits) || findCustomerByBadgeCode(INITIAL_CUSTOMERS, oDigits))
+      : null;
+    if (!cust && newOrder.customerId) {
+      cust = customers.find(c => c.id === newOrder.customerId) || INITIAL_CUSTOMERS.find(c => c.id === newOrder.customerId) || null;
+    }
     if (!cust && newOrder.customerName) {
       cust = customers.find(c => c.name === newOrder.customerName) || INITIAL_CUSTOMERS.find(c => c.name === newOrder.customerName) || null;
-    }
-    if (!cust) {
-      const oDigits = extractEmployeeDigits(newOrder.customerId) || extractEmployeeDigits(newOrder.customerName);
-      if (oDigits) {
-        cust = customers.find(c => extractEmployeeDigits(c.code) === oDigits || extractEmployeeDigits(c.name) === oDigits) ||
-               INITIAL_CUSTOMERS.find(c => extractEmployeeDigits(c.code) === oDigits || extractEmployeeDigits(c.name) === oDigits) || null;
-      }
     }
     
     // Direct immediate verified send via Serverless Proxy / Sheets
@@ -1978,11 +1983,12 @@ export default function App() {
                   ? orders
                   : (activeCustomer
                     ? orders.filter(o => {
-                        if (o.customerId === activeCustomer.id) return true;
-                        if (activeCustomer.code && o.customerName && o.customerName.includes(activeCustomer.code)) return true;
-                        const cDigits = extractEmployeeDigits(activeCustomer.code) || extractEmployeeDigits(activeCustomer.name);
-                        const oDigits = extractEmployeeDigits(o.customerName) || extractEmployeeDigits(o.customerId);
-                        if (cDigits && oDigits && cDigits === oDigits) return true;
+                        const cDigits = getCustomerBadgeCode(activeCustomer);
+                        const oDigits = extractEmployeeDigits(o.customerName);
+                        if (cDigits && oDigits) {
+                          return cDigits === oDigits;
+                        }
+                        if (o.customerId && activeCustomer.id && o.customerId === activeCustomer.id) return true;
                         return false;
                       })
                     : []

@@ -30,6 +30,7 @@ import {
 import { 
   getNextCustomerCode, 
   getCustomerBadgeCode, 
+  findCustomerByBadgeCode,
   extractCleanEmployeeName, 
   normalizeArabicName 
 } from '../services/googleSheets';
@@ -173,44 +174,11 @@ export const WelcomeOrderPortal: React.FC<WelcomeOrderPortalProps> = ({
     // Eastern Arabic / Persian digits: ۰۱۲۳۴۵۶۷۸۹
     s = s.replace(/[۰-۹]/g, d => '0123456789'['۰۱۲۳۴۵۶۷۸۹'.indexOf(d)]);
     // Fullwidth digits
-    s = s.replace(/[０-９]/g, d => '0123456789'['０１２٣٤٥٦٧٨٩'.indexOf(d)]);
+    s = s.replace(/[０-９]/g, d => '0123456789'['０１２３４５６７８９'.indexOf(d)]);
 
     const clean = s.toLowerCase().trim();
     const digits = clean.replace(/\D/g, '');
     return { clean, digits };
-  };
-
-  const matchesCustomer = (c: Customer, inputClean: string, inputDigits: string): boolean => {
-    // Registered employees only
-    if (c.category === 'عميل خارجي' || c.code === 'GUEST' || c.name.includes('عميل خارجي') || c.name.includes('زائر خارجي')) {
-      return false;
-    }
-
-    if (!inputDigits) return false;
-
-    const badgeCode = getCustomerBadgeCode(c);
-
-    // 1. Strict match on full badge code (exact match)
-    if (badgeCode && badgeCode === inputDigits) return true;
-
-    // 2. Exact match on c.code string
-    const strCode = String(c.code ?? '').trim().toLowerCase();
-    if (strCode && strCode === inputDigits) return true;
-
-    // 3. Match against numerical suffix in c.name (e.g. "محمد وليد - 0055" matches "0055")
-    if (c.name) {
-      const matchSuffix = c.name.match(/[-–—]\s*(\d+)\s*$/);
-      if (matchSuffix && matchSuffix[1] === inputDigits) return true;
-    }
-
-    // 4. Flexible match for leading zeros (e.g. employee entered 55 or 0055, or 3 or 003)
-    if (badgeCode) {
-      const strippedInput = inputDigits.replace(/^0+/, '') || '0';
-      const strippedBadge = badgeCode.replace(/^0+/, '') || '0';
-      if (strippedInput === strippedBadge) return true;
-    }
-
-    return false;
   };
 
   const handleVerifyCode = async (e?: React.FormEvent) => {
@@ -223,12 +191,12 @@ export const WelcomeOrderPortal: React.FC<WelcomeOrderPortalProps> = ({
       return;
     }
 
-    // 1. Try finding employee in loaded state (code match always takes priority)
-    let found = customers.find(c => matchesCustomer(c, cleanInput, inputDigits));
+    // 1. Strict badge-code lookup in loaded customers (exact badge -> exact name suffix -> leading-zero fallback; NEVER matches CUST-xxxx row IDs!)
+    let found = findCustomerByBadgeCode(customers, inputDigits);
 
     // 2. Fallback: Check built-in initial customers list (handles mobile browsers with stale cache)
     if (!found) {
-      found = INITIAL_CUSTOMERS.find(c => matchesCustomer(c, cleanInput, inputDigits));
+      found = findCustomerByBadgeCode(INITIAL_CUSTOMERS, inputDigits);
     }
 
     if (found) {
@@ -297,7 +265,7 @@ export const WelcomeOrderPortal: React.FC<WelcomeOrderPortalProps> = ({
       : trimmedName;
 
     const newEmp: Customer = {
-      id: `CUST-${trimmedCode}`,
+      id: nextCustId,
       code: trimmedCode,
       name: displayName,
       category: 'موظف',

@@ -17,7 +17,7 @@ import {
 import { CartItem, Customer, PaymentMethod, Order } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { isCurrentTimeWithinHours } from '../utils/workingHours';
-import { extractCleanEmployeeName, extractEmployeeDigits } from '../services/googleSheets';
+import { extractCleanEmployeeName, extractEmployeeDigits, findCustomerByBadgeCode } from '../services/googleSheets';
 import { INITIAL_CUSTOMERS } from '../data/initialData';
 
 interface CartDrawerProps {
@@ -60,15 +60,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onClearAdminOrderCustomer,
   isAdminMode = false,
 }) => {
-  // Resolve effective active customer with multi-layer fallback so an employee session is NEVER lost
+  // Resolve effective active customer with badge-code priority so sequential CUST-xxxx row IDs never collide with badge codes
+  const storedActiveCode = typeof window !== 'undefined'
+    ? (localStorage.getItem('cafe_active_customer_code') || sessionStorage.getItem('cafe_active_customer_code'))
+    : null;
   const storedActiveId = typeof window !== 'undefined'
     ? (localStorage.getItem('cafe_active_customer_id') || sessionStorage.getItem('cafe_active_customer_id'))
     : null;
 
-  const effectiveActiveCustomer = activeCustomer || (storedActiveId ? (
-    customers.find(c => c.id === storedActiveId || c.code === storedActiveId) ||
-    INITIAL_CUSTOMERS.find(c => c.id === storedActiveId || c.code === storedActiveId)
-  ) : null);
+  const effectiveActiveCustomer = activeCustomer || (
+    (storedActiveCode && storedActiveCode !== 'GUEST'
+      ? (findCustomerByBadgeCode(customers, storedActiveCode) || findCustomerByBadgeCode(INITIAL_CUSTOMERS, storedActiveCode))
+      : null) ||
+    (storedActiveId
+      ? (customers.find(c => c.id === storedActiveId) || INITIAL_CUSTOMERS.find(c => c.id === storedActiveId))
+      : null)
+  );
 
   // A registered employee can NEVER be a guest or hospitality order!
   const isRegisteredEmployee = Boolean(
