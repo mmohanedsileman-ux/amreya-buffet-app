@@ -21,6 +21,7 @@ import { CartItem } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { AmreyahBuffetLogo } from './AmreyahBuffetLogo';
 import { sounds } from '../utils/soundEffects';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   activeTab: 'menu' | 'debts' | 'orders';
@@ -175,6 +176,9 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             )}
           </button>
+
+          {/* In-App PWA Install Button (hidden automatically when running in standalone mode) */}
+          <PWAInstallButton variant="header" />
 
           {/* Direct Always-Visible Logout Button (works on mobile & desktop, for Employee, Guest, and Admin) */}
           {(activeCustomer || isAdminMode) && (

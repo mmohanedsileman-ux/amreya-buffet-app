@@ -20,6 +20,7 @@ import {
 import { Customer } from '../types';
 import { INITIAL_CUSTOMERS } from '../data/initialData';
 import { AmreyahBuffetLogo } from './AmreyahBuffetLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 import { 
   getAdminSecurityStatus, 
   recordFailedPinAttempt, 
@@ -357,6 +358,9 @@ export const WelcomeOrderPortal: React.FC<WelcomeOrderPortalProps> = ({
                 </div>
                 <ArrowLeft className="w-4 h-4 text-[#8c8072] group-hover:-translate-x-1 transition-transform" />
               </button>
+
+              {/* IN-APP INSTALL PROMPT (Auto-hides once installed in standalone mode) */}
+              <PWAInstallButton variant="portal" />
 
               {/* ADMIN / CASHIER ENTRY WITH PIN: 11803 */}
               <div className="pt-2 border-t border-[#ede7de]">

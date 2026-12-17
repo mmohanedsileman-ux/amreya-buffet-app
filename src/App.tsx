@@ -15,6 +15,7 @@ import { CustomerPortalView } from './components/CustomerPortalView';
 import { CustomerSettleModal } from './components/CustomerSettleModal';
 import { ClosedHoursNotice } from './components/ClosedHoursNotice';
 import { ShiftSummaryModal } from './components/ShiftSummaryModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { sounds } from './utils/soundEffects';
 import { 
   isWorkingHoursEnforced, 
@@ -2208,6 +2209,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }
